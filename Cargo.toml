@@ -5,3 +5,14 @@ edition = "2021"
 
 [lib]
 path = "src/lib.rs"
+
+[[bin]]
+name = "b1-ble"
+path = "src/b1_ble.rs"
+required-features = ["bluetooth"]
+
+[features]
+bluetooth = ["dep:windows"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", optional = true, features = ["Devices_Bluetooth_Advertisement", "Devices_Bluetooth_GenericAttributeProfile", "Foundation_Collections", "Storage_Streams", "Win32_System_WinRT"] }

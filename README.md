@@ -1,5 +1,17 @@
 # NIIMBOT B1 standalone driver
 
+## Windows setup app
+
+For Bluetooth setup, run the installer without a USB cable. Turn on the B1 and Windows Bluetooth. In the setup app, select **Bluetooth**, click **Find B1**, select the printer, and print a test label. Click **Use for Windows printing** to save that printer for the existing **NIIMBOT B1** print queue. Use **Add to Windows print dialogs** if the queue has not yet been registered. To switch back, choose **USB** and click **Use for Windows printing**.
+
+The Bluetooth connection uses the Windows GATT transport from Label-IT and reconnects for each job. Close other apps connected to the B1 before testing. Bluetooth is being tested on the standard 203 dpi B1 with 50 � 30 mm gap stock.
+
+Run the Windows installer and open **NIIMBOT B1 USB** from the Start menu. Connect the powered-on printer over USB and click **Refresh** if needed. If multiple B1 printers are connected, choose the port from the list. Load **50 x 30 mm gap labels**, then choose **Print test label** or **Choose image and print**. Remove the app from Windows **Installed apps**.
+
+The installer requires Python 3.8 or newer and includes the local IPP service. If a manually started B1 IPP server is running, stop it before installing. Approve the Windows administrator prompt to register the printer, or select **Add to Windows print dialogs** later. The background service starts at Windows sign-in and finds the COM port when a job arrives. Connect exactly one standard B1 over USB for system printing.
+
+Run `Build-Installer.ps1` from Windows PowerShell to build and check the unsigned installer. The source app can be checked without printing with `powershell -NoProfile -STA -File .\B1-Setup.ps1 -SmokeTest`.
+
 ## Direct USB serial printing on Windows
 
 Open Windows PowerShell in this folder, with the B1 connected over USB and a 50 � 30 mm gap roll loaded. The demo prints a text label with a Code 39 barcode for the digit 1. Two jobs exercise the command acknowledgements back to back.
@@ -15,6 +27,33 @@ Use the port shown under **Ports (COM & LPT)** in Device Manager if it differs f
 The original PowerShell square test printed successfully on COM8 with the B1 v3 serial protocol. This reusable script uses that protocol and handles interleaved row acknowledgements and delayed end-of-job replies. The USB serial path uses the built-in Windows serial driver.
 
 ## Windows printer-driver raster encoder
+
+The experimental system-print path starts with `pwg_to_b1.py`, which converts a single 203 dpi, 50 � 30 mm PWG sGray page into a B1-sized bitmap. It crops the across-feed edges to the 384-dot printhead and preserves the remaining pixels at native size. Use this to test captured raster output before registering an IPP queue.
+
+```powershell
+python .\pwg_to_b1.py .\capture.pwg .\label.bmp
+& .\Print-B1.ps1 -ImagePath .\label.bmp -ExactRaster -PreviewPath .\preview.png
+& .\Print-B1.ps1 -ImagePath .\label.bmp -ExactRaster -PortName COM8
+```
+
+## Experimental Windows print queue
+
+The loopback IPP service requires Python 3 and the USB print backend in this folder. Use a regular Windows PowerShell window that can open the printer's COM port. Close any application holding that port.
+
+```powershell
+python .\b1_ipp.py --usb-port COM8
+```
+
+Keep that window open. From a second Windows PowerShell window, register the queue:
+
+```powershell
+Add-Printer -Name 'NIIMBOT B1' -IppURL 'ipp://127.0.0.1:8631/ipp/print'
+Get-Printer -Name 'NIIMBOT B1'
+```
+
+In the app's print dialog, select **NIIMBOT B1**, the 50 � 30 mm media size, and one copy. The prototype accepts one monochrome PWG Raster page at 203 dpi per job. It binds only to localhost. To exercise the queue without using paper, start the service with `--preview-dir .\previews` and check for a completed BMP there.
+
+The manual IPP setup printed successfully from a Windows application's print dialog. The installer candidate still needs a clean installation and physical print test.
 
 The dependency-free Rust encoder accepts a packed monochrome bitmap and writes the raster blocks and observed trailer to any Rust writer. Run `cargo test --offline` to check the encoder. It covers the Windows printer-driver stream, distinct from the USB serial protocol used by the PowerShell script.
 
