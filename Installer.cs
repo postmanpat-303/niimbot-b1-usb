@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -9,17 +10,18 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-static class Installer
+static partial class Installer
 {
     const string Name = "NIIMBOT B1 USB";
-    const string Version = "0.1.0-rc3";
+    const string Version = "0.1.0-rc6";
     const string RegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NIIMBOT-B1-USB";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string QueueName = "NIIMBOT B1";
     const string QueueMarker = "NIIMBOT B1 USB setup-managed queue";
     const string IppUri = "ipp://127.0.0.1:8631/ipp/print";
     const string MutexName = @"Local\NIIMBOT-B1-USB-IPP";
-    static readonly string[] Assets = { "B1-Setup.ps1", "Print-B1.ps1", "README.md", "b1_ipp.py", "pwg_to_b1.py", "b1-ble.exe" };
+    static readonly string[] Assets = { "B1-Setup.ps1", "Print-B1.ps1", "README.md", "b1_ipp.py", "pwg_to_b1.py", "b1-ble.exe",
+        "printer.ico", "printer.png", "usb.png", "bluetooth.png" };
     static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
     static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Name + ".lnk");
     static readonly string InstalledExe = Path.Combine(Folder, "NIIMBOT-B1-USB.exe");
@@ -44,7 +46,8 @@ static class Installer
             if (action == "--launch")
             {
                 StartBackground();
-                Process.Start(new ProcessStartInfo(Shell, "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File " + Quote(Path.Combine(Folder, Assets[0]))) {
+                Process.Start(new ProcessStartInfo(Shell, "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "
+                    + Quote(Path.Combine(Folder, Assets[0])) + " -AppVersion " + Quote(Version)) {
                     UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Folder
                 });
                 return 0;
@@ -63,19 +66,9 @@ static class Installer
                 if (Confirm("Remove the NIIMBOT B1 USB app?")) Uninstall();
                 return 0;
             }
-            if (!Confirm("Install NIIMBOT B1 USB for your Windows account?")) return 0;
-            string python = FindPython();
-            if (python == null) return 1;
-            Install(python);
-            StartBackground();
-            if (WaitForService() && Confirm("Add NIIMBOT B1 to Windows print dialogs? Windows will ask for administrator approval."))
-            {
-                if (ConfigureQueue(false))
-                    MessageBox.Show("NIIMBOT B1 is available in Windows print dialogs.", Name);
-            }
-            else if (!ServiceReady())
-                MessageBox.Show("The local print service did not start. If a manual B1 IPP server is running, stop it and reopen the app.", Name);
-            MessageBox.Show("Installed. Open NIIMBOT B1 USB from the Start menu.", Name);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var setup = CreateSetupWindow()) Application.Run(setup);
             return 0;
         }
         catch (Exception error)
@@ -206,7 +199,9 @@ static class Installer
         try
         {
             using (var elevated = Process.Start(new ProcessStartInfo(Shell, "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand "
-                + Convert.ToBase64String(Encoding.Unicode.GetBytes(body))) { UseShellExecute = true, Verb = "runas" }))
+                + Convert.ToBase64String(Encoding.Unicode.GetBytes(body))) {
+                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                }))
             {
                 elevated.WaitForExit();
                 return elevated.ExitCode == 0;
@@ -253,13 +248,20 @@ static class Installer
         shortcut.TargetPath = InstalledExe;
         shortcut.Arguments = "--launch";
         shortcut.WorkingDirectory = Folder;
+        shortcut.IconLocation = InstalledExe + ",0";
         shortcut.Description = "Print labels to the NIIMBOT B1 over USB";
         shortcut.Save();
 
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegistryPath))
         {
+            long installedBytes = new FileInfo(InstalledExe).Length + new FileInfo(PythonConfig).Length;
+            foreach (string asset in Assets)
+                installedBytes += new FileInfo(Path.Combine(Folder, asset)).Length;
             key.SetValue("DisplayName", Name);
             key.SetValue("DisplayVersion", Version);
+            key.SetValue("DisplayIcon", InstalledExe);
+            key.SetValue("EstimatedSize", checked((int)((installedBytes + 1023) / 1024)), RegistryValueKind.DWord);
+            key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
             key.SetValue("InstallLocation", Folder);
             key.SetValue("UninstallString", Quote(InstalledExe) + " --uninstall");
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);

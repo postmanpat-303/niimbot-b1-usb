@@ -1,4 +1,4 @@
-param([switch]$SmokeTest)
+param([switch]$SmokeTest, [string]$AppVersion)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
@@ -15,13 +15,17 @@ function Get-B1Ports {
 }
 
 $form = [Windows.Forms.Form]::new()
-$form.Text = 'NIIMBOT B1 USB'
+$form.Text = if ($AppVersion) { "NIIMBOT B1 USB | v$AppVersion" } else { 'NIIMBOT B1 USB' }
 $form.ClientSize = [Drawing.Size]::new(560, 400)
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
 $form.Font = [Drawing.Font]::new('Segoe UI', 10)
 $form.BackColor = [Drawing.Color]::FromArgb(246, 248, 251)
+if ($PSScriptRoot) {
+    $iconPath = Join-Path $PSScriptRoot 'printer.ico'
+    if (Test-Path -LiteralPath $iconPath) { $form.Icon = [Drawing.Icon]::new($iconPath) }
+}
 
 function Add-Control($control, $text, $x, $y, $width, $height) {
     $control.Text = $text
@@ -30,8 +34,11 @@ function Add-Control($control, $text, $x, $y, $width, $height) {
     return $control
 }
 
-$title = Add-Control ([Windows.Forms.Label]::new()) 'NIIMBOT B1 USB' 24 18 510 36
+$title = Add-Control ([Windows.Forms.Label]::new()) 'NIIMBOT B1 USB' 24 18 420 36
 $title.Font = [Drawing.Font]::new('Segoe UI', 20, [Drawing.FontStyle]::Bold)
+$connectionArt = Add-Control ([Windows.Forms.PictureBox]::new()) '' 484 6 46 46
+$connectionArt.SizeMode = 'Zoom'
+$connectionArt.AccessibleName = 'Connection type icon'
 $connectionFile = Join-Path $PSScriptRoot 'connection.txt'
 $bridge = Join-Path $PSScriptRoot 'b1-ble.exe'
 $null = Add-Control ([Windows.Forms.Label]::new()) 'Connection' 24 72 110 24
@@ -40,6 +47,20 @@ $transport.DropDownStyle = 'DropDownList'
 $transport.Items.AddRange(@('USB','Bluetooth'))
 $saved = if (Test-Path -LiteralPath $connectionFile) { [IO.File]::ReadAllText($connectionFile).Trim() } else { 'usb' }
 $transport.SelectedIndex = if ($saved -match '^[0-9]{1,15}/[01]$') { 1 } else { 0 }
+
+function Update-ConnectionArt {
+    $previous = $connectionArt.Image
+    $connectionArt.Image = $null
+    if ($previous) { $previous.Dispose() }
+    if (!$PSScriptRoot) { return }
+    $name = if ($transport.SelectedIndex -eq 1) { 'bluetooth.png' } else { 'usb.png' }
+    $path = Join-Path $PSScriptRoot $name
+    if (Test-Path -LiteralPath $path) {
+        $image = [Drawing.Image]::FromFile($path)
+        try { $connectionArt.Image = [Drawing.Bitmap]::new($image) }
+        finally { $image.Dispose() }
+    }
+}
 $null = Add-Control ([Windows.Forms.Label]::new()) 'Printer' 24 118 110 24
 $ports = Add-Control ([Windows.Forms.ComboBox]::new()) '' 138 115 271 32
 $ports.DropDownStyle = 'DropDownList'
@@ -125,6 +146,22 @@ function Get-BluetoothId {
     throw 'Scan for and select a Bluetooth B1 first.'
 }
 
+function Save-B1Connection([string]$Path, [string]$Selection) {
+    $tempPath = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
+    $backupPath = "$tempPath.bak"
+    try {
+        [IO.File]::WriteAllText($tempPath, $Selection, [Text.Encoding]::ASCII)
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($tempPath, $Path, $backupPath)
+        } else {
+            [IO.File]::Move($tempPath, $Path)
+        }
+    } finally {
+        [IO.File]::Delete($tempPath)
+        [IO.File]::Delete($backupPath)
+    }
+}
+
 function Start-Print([string]$imagePath) {
     $backend = Join-Path $PSScriptRoot 'Print-B1.ps1'
     $script:worker = [PowerShell]::Create()
@@ -176,6 +213,7 @@ $timer.Add_Tick({
 
 $refresh.Add_Click({ Refresh-Ports; Update-Buttons })
 $transport.Add_SelectedIndexChanged({
+    Update-ConnectionArt
     $ports.Items.Clear()
     $status.Text = 'Click Find B1 to scan using the selected connection.'
     Update-Buttons
@@ -183,10 +221,7 @@ $transport.Add_SelectedIndexChanged({
 $save.Add_Click({
     try {
         $selected = if ($transport.SelectedIndex -eq 1) { Get-BluetoothId } else { 'usb' }
-        $tempPath = "$connectionFile.tmp"
-        [IO.File]::WriteAllText($tempPath, $selected, [Text.Encoding]::ASCII)
-        if ([IO.File]::Exists($connectionFile)) { [IO.File]::Replace($tempPath, $connectionFile, $null) }
-        else { [IO.File]::Move($tempPath, $connectionFile) }
+        Save-B1Connection $connectionFile $selected
         $status.Text = "Windows print jobs will use $($transport.SelectedItem)."
     } catch { $status.Text = $_.Exception.Message }
 })
@@ -209,14 +244,16 @@ $form.Add_FormClosing({
 })
 
 try {
+    Update-ConnectionArt
     Refresh-Ports
     Update-Buttons
     if ($SmokeTest) {
-        Write-Output "Setup controls initialized. Detected ports: $($ports.Items -join ', ')"
+        Write-Output "$($form.Text). Detected ports: $($ports.Items -join ', ')"
     } else {
         $null = $form.ShowDialog()
     }
 } finally {
     $timer.Dispose()
+    if ($connectionArt.Image) { $connectionArt.Image.Dispose() }
     $form.Dispose()
 }
